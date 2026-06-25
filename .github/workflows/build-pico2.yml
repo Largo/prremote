@@ -22,6 +22,17 @@ jobs:
         run: |
           git submodule update --init --recursive runtime/mrubyc runtime/pico-sdk
 
+      - name: Patch mrubyc RP2040 HAL for RP2350 clock-register renames
+        run: |
+          hal=runtime/mrubyc/hal/rp2040/hal.c
+          # RP2350 renamed these CLOCKS_SLEEP_EN1 bit macros vs RP2040.
+          sed -i \
+            -e 's/CLOCKS_SLEEP_EN1_CLK_SYS_TIMER_BITS/CLOCKS_SLEEP_EN1_CLK_SYS_TIMER0_BITS/g' \
+            -e 's/CLOCKS_SLEEP_EN1_CLK_USB_USBCTRL_BITS/CLOCKS_SLEEP_EN1_CLK_SYS_USBCTRL_BITS/g' \
+            "$hal"
+          echo "--- patched sleep_en1 block ---"
+          grep -n "CLOCKS_SLEEP_EN1" "$hal"
+
       - name: Install build dependencies
         run: |
           sudo apt-get update
