@@ -1,0 +1,73 @@
+name: build-pico2
+
+# Builds the prremote runtime firmware for the Raspberry Pi Pico 2 (RP2350).
+# Upstream only ships prebuilt UF2s for pico / picow (both RP2040); this job
+# compiles the pico2 target so the runtime can run on an RP2350 board.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [pico2-build]
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+        with:
+          submodules: false
+
+      - name: Init submodules (mrubyc sources + pico-sdk, recursive)
+        run: |
+          git submodule update --init --recursive runtime/mrubyc runtime/pico-sdk
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git python3 \
+            pkg-config libusb-1.0-0-dev
+
+      - name: Install ARM GNU toolchain
+        uses: carlosperate/arm-none-eabi-gcc-action@v1
+        with:
+          release: '14.2.Rel1'
+
+      - name: Set up Ruby (for rake + mrubyc autogen)
+        uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: '3.4'
+
+      - name: Build mruby 4.0.0 host (provides mrbc)
+        run: |
+          git clone --depth 1 --branch 4.0.0 https://github.com/mruby/mruby.git "$HOME/mruby"
+          cd "$HOME/mruby"
+          rake -j$(nproc)
+          echo "MRBC=$HOME/mruby/build/host/bin/mrbc" >> "$GITHUB_ENV"
+          echo "$HOME/mruby/build/host/bin" >> "$GITHUB_PATH"
+
+      - name: Verify mrbc
+        run: mrbc --version
+
+      - name: Build pico2 UF2
+        working-directory: runtime
+        env:
+          PICO_SDK_PATH: ${{ github.workspace }}/runtime/pico-sdk
+          PICO_PLATFORM: rp2350
+          PICOTOOL_FETCH_FROM_GIT_PATH: ${{ github.workspace }}/.picotool
+        run: |
+          rake build:pico2
+
+      - name: Show build output
+        working-directory: runtime
+        run: |
+          ls -la build/pico2/ || true
+          find build -name '*.uf2' -print
+
+      - name: Upload pico2 UF2 artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: prremote-pico2-runtime
+          path: runtime/build/pico2/*.uf2
+          if-no-files-found: error
